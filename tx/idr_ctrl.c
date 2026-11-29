@@ -51,7 +51,41 @@ struct seen_token {
     long long at_ms;
 };
 
-static void handle_idr(idr_ctrl_cfg_t *cfg, const char *token, struct seen_token *seen, long long *last_honored_ms)
+struct idr_state {
+    long long last_honored_ms;
+    long long deferred_since_ms; /* 0 = no request held back */
+};
+
+static void honor(idr_ctrl_cfg_t *cfg, struct idr_state *st, const char *token, long long now)
+{
+    long long held = st->deferred_since_ms ? now - st->deferred_since_ms : -1;
+    st->last_honored_ms = now;
+    st->deferred_since_ms = 0; /* this keyframe answers a held request too */
+    int status = http_get_status(cfg->waybeam_host, cfg->waybeam_port, "/request/idr", 1000);
+    if (token && (cfg->verbose || status != 200))
+        fprintf(stderr, "tx: idr request token=%s -> waybeam /request/idr status=%d\n", token, status);
+    else if (!token)
+        fprintf(stderr, "tx: idr request held %lld ms (link congested) -> waybeam /request/idr status=%d\n", held,
+                status);
+}
+
+/* A request that came while the link was congested is held, not dropped,
+ * and sent as soon as bitrate_ctl_congested() clears. Dropped, it left the
+ * ground's picture broken until the next scheduled keyframe: 14 s with
+ * resilience off in the 2026-11-28 flight. Called after every read
+ * attempt, so at least every IDR_CTRL_READ_TIMEOUT_MS. */
+static void send_held(idr_ctrl_cfg_t *cfg, struct idr_state *st)
+{
+    if (!st->deferred_since_ms || bitrate_ctl_congested())
+        return;
+    long long now = now_ms();
+    /* Same rule as a new token: one keyframe per coalesce window. */
+    if (st->last_honored_ms && now - st->last_honored_ms < cfg->coalesce_ms)
+        return;
+    honor(cfg, st, NULL, now);
+}
+
+static void handle_idr(idr_ctrl_cfg_t *cfg, const char *token, struct seen_token *seen, struct idr_state *st)
 {
     long long now = now_ms();
     for (int i = 0; i < IDR_CTRL_TOKENS; i++) {
@@ -70,20 +104,19 @@ static void handle_idr(idr_ctrl_cfg_t *cfg, const char *token, struct seen_token
 
     if (bitrate_ctl_congested()) {
         if (cfg->verbose)
-            fprintf(stderr, "tx: idr request token=%s: suppressed (link congested)\n", token);
+            fprintf(stderr, "tx: idr request token=%s: held (link congested)\n", token);
+        if (!st->deferred_since_ms)
+            st->deferred_since_ms = now;
         return;
     }
 
-    if (*last_honored_ms && now - *last_honored_ms < cfg->coalesce_ms) {
+    if (st->last_honored_ms && now - st->last_honored_ms < cfg->coalesce_ms) {
         if (cfg->verbose)
             fprintf(stderr, "tx: idr request token=%s: coalesced (%lld ms after the last)\n", token,
-                    now - *last_honored_ms);
+                    now - st->last_honored_ms);
         return;
     }
-    *last_honored_ms = now;
-    int status = http_get_status(cfg->waybeam_host, cfg->waybeam_port, "/request/idr", 1000);
-    if (cfg->verbose || status != 200)
-        fprintf(stderr, "tx: idr request token=%s -> waybeam /request/idr status=%d\n", token, status);
+    honor(cfg, st, token, now);
 }
 
 void *idr_ctrl_thread_main(void *arg)
@@ -108,12 +141,14 @@ void *idr_ctrl_thread_main(void *arg)
 
     struct seen_token seen[IDR_CTRL_TOKENS];
     memset(seen, 0, sizeof(seen));
-    long long last_honored_ms = 0;
+    struct idr_state st = {0};
 
     while (!*cfg->stop_flag) {
         struct ar8030_chunk_hdr hdr;
         uint32_t len = 0;
-        if (ar8030_chunk_stream_read(&stream, &hdr, payload, AR8030_CHUNK_MAX_PAYLOAD, &len) <= 0)
+        int got = ar8030_chunk_stream_read(&stream, &hdr, payload, AR8030_CHUNK_MAX_PAYLOAD, &len);
+        send_held(cfg, &st);
+        if (got <= 0)
             continue;
         uint64_t read_us = now_us(); /* t2 of a SYNC: as close to arrival as this thread gets */
         if (hdr.codec != AR8030_CHUNK_CODEC_CTRL || len == 0 || len >= AR8030_CTRL_MAX_PAYLOAD)
@@ -130,7 +165,7 @@ void *idr_ctrl_thread_main(void *arg)
                 tx_outq_push(cfg->outq, &reply);
             }
         } else if (strncmp(cmd, "IDR ", 4) == 0 && cmd[4])
-            handle_idr(cfg, cmd + 4, seen, &last_honored_ms);
+            handle_idr(cfg, cmd + 4, seen, &st);
         else if (cfg->verbose)
             fprintf(stderr, "tx: unknown control message \"%s\", ignored\n", cmd);
     }

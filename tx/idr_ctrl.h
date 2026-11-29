@@ -20,6 +20,11 @@
  *    force up to three keyframes. A request that PixelPilot repeats
  *    because no IDR arrived comes after the window and gets through.
  *
+ * While the link is congested (bitrate_ctl_congested()) a request is held
+ * instead, and sent once the congestion clears (still one keyframe per
+ * coalesce window). A dropped request left the ground's picture broken
+ * until the next scheduled keyframe, up to the whole GOP.
+ *
  * The same reader answers the ground's clock-sync probes ("SYNC", see
  * common/ar8030_chunk.h): t2 is stamped as soon as the chunk is read and
  * the reply is queued on outq; tx/main.c stamps t3 when it writes it.

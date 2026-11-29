@@ -240,11 +240,12 @@ typedef struct {
 int bitrate_ctl_run(const bitrate_ctl_cfg_t *cfg);
 
 /* Non-zero while the link is congested: within ~1.5 s of any bitrate cut
- * or of an observed ring backlog. idr_ctrl suppresses keyframe requests
- * then -- a keyframe is the largest burst the encoder makes, the GOP
- * brings one within a second anyway, and forcing extra ones into a link
- * that is already backlogged is what turned the 2026-10-02 fade into
- * seconds of frozen, jittering video. Callable from any thread. */
+ * or of an observed ring backlog. idr_ctrl holds keyframe requests back
+ * then and sends them when this clears: forcing keyframes into a link that
+ * is already backlogged is what turned the 2026-10-02 fade into seconds of
+ * frozen, jittering video, but dropping them left the picture broken until
+ * the next scheduled keyframe (14 s with a 34 s GOP, 2026-11-28). Callable
+ * from any thread. */
 int bitrate_ctl_congested(void);
 
 #endif /* AR8030_TRANSPORT_TX_BITRATE_CTL_H */
