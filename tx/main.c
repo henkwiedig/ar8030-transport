@@ -880,8 +880,15 @@ int main(int argc, char **argv)
     bc_cfg.probe_hold_ms = 15000;     /* ... for 15s, then probe above it again */
     bc_cfg.roi_max_kbps = args.focus_kbps; /* -F; waybeam before 0.84.2 overshot ~22x with ROI on
                                              * at the floor (bench 2026-10-02), so it was 0 */
-    bc_cfg.roi_recovery_ms = 5000; /* hold ROI on for 5s of recovered bitrate (rules: and clear
-                                     * backlog) before switching it back off */
+    bc_cfg.roi_recovery_ms = 1500; /* hold ROI on for 1.5 s of recovered bitrate (rules: and
+                                     * clear backlog) before switching it back off. Was 5 s: in
+                                     * the P1 flights of 2026-12-03 the rate dipped below -F
+                                     * every few seconds and climbed past 10 Mbit/s in between,
+                                     * so focus stayed on at up to 16 Mbit/s (16% of a flight
+                                     * above 6 Mbit/s), where the AR9311's focus map delivers
+                                     * ~57% of the rate. bc_replay of those flights: 1.5 s
+                                     * leaves 0.3-2.8% above 6 Mbit/s, 10-22 switches in
+                                     * 2.5 min. */
     bc_cfg.fps_div_max = args.fps_div_max; /* -D */
     bc_cfg.fps_recovery_ms = 1000; /* a stage up after 1 s of wanting 1.25x its floor */
     /* LDPC off (0): BB_GET_USER_QUALITY on the air reports the air's own

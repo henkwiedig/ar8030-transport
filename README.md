@@ -364,14 +364,16 @@ the Ascent runs `-F 3000`) `bitrate_ctl.c` switches it via
 
 - **PI mode** (`pi_focus()`): on as soon as the applied rate drops below
   `-F`, off once the rate has stayed at or above it for `roi_recovery_ms`
-  (5 s). Off is only ever switched at a comfortable rate on purpose: at
+  (1.5 s; 5 s before 2026-12-03, which kept focus on at up to 16 Mbit/s
+  in P1 flights whose rate dipped below `-F` every few seconds, see
+  `tools/bc_replay` `roi_recovery_ms=`). Off is only ever switched at a comfortable rate on purpose: at
   250 kbps, switching ROI off made the encoder overshoot 2-3x for seconds
   while CBR re-settled; from 1000 kbps up it went straight back to target
   (bench 2026-10-20). After a waybeam restart (which comes back with ROI
   off and its configured bitrate) both are sent again.
 - **Rules mode**: on only while a standing ring backlog (above) is seen
   below `-F`; off once backlog has been clear and the rate back above `-F`
-  for 5 s. A ROI that still has the ring backlogged 2 s after switching it
+  for 1.5 s. A ROI that still has the ring backlogged 2 s after switching it
   on is switched off for the rest of the run.
 
 **Needs waybeam 0.84.2 or later.** Before that a negative `roiQp` was a

@@ -84,7 +84,7 @@ typedef struct {
      * multiples with ROI on.
      *
      * PI mode: on as soon as the applied rate is below roi_max_kbps, off
-     * once it has stayed at or above it for roi_recovery_ms, e.g. 5000.
+     * once it has stayed at or above it for roi_recovery_ms, e.g. 1500.
      * Rules mode: on only while a standing ring backlog is observed below
      * roi_max_kbps; off once backlog has been clear and the rate back
      * above it for roi_recovery_ms. */

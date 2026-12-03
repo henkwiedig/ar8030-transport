@@ -103,6 +103,9 @@ static int wb_floor = 1000; /* waybeam's floor (300 on CV610 from 0.84.3), overr
 static int enc_floor = 0;   /* encoder's own floor at the full frame rate, override enc_floor= */
 static int fps_div = 1;     /* video0.fpsDivisor as last set */
 static unsigned n_fps_switch;
+static int focus_on;             /* fpv.roiEnabled as last set (tx -F, roi_max_kbps=) */
+static unsigned n_focus_switch;
+static double n_focus_ms[3];     /* connected ms with focus on: set < 3000, 3000-6000, >= 6000 */
 static double n_div_ms[5];  /* connected ms at each divisor */
 /* calibrated against the recorded flights, overridable via env for that */
 static double IDR_FACTOR = 4.0;
@@ -211,6 +214,8 @@ static void plant_step_1ms(void)
     enc_kbps += (out_kbps - enc_kbps) * (0.001 / ENC_LAG_S);
     if (s->conn)
         n_div_ms[fps_div]++;
+    if (s->conn && focus_on)
+        n_focus_ms[set_kbps < 3000 ? 0 : set_kbps < 6000 ? 1 : 2]++;
     if (vt_us >= next_frame_us) {
         next_frame_us += 1e6 * fps_div / FPS;
         double avg = enc_kbps * 1000.0 * fps_div / FPS;
@@ -406,6 +411,12 @@ int http_get_status(const char *host, int port, const char *path, int timeout_ms
         if (div != 1 && div != 2 && div != 4)
             return 409;
     }
+    if (strstr(path, "fpv.roiEnabled=")) {
+        int on = strstr(path, "fpv.roiEnabled=true") != NULL;
+        if (on != focus_on)
+            n_focus_switch++;
+        focus_on = on;
+    }
     const char *b = strstr(path, "bitrate=");
     unsigned v = b ? (unsigned)atoi(b + 8) : (unsigned)set_kbps;
     if (v < (unsigned)wb_floor / (unsigned)div)
@@ -444,7 +455,7 @@ static void defaults(int mode)
     cfg.probe_ceiling_frac = 0.95;
     cfg.probe_hold_ms = 15000;
     cfg.roi_max_kbps = 0;
-    cfg.roi_recovery_ms = 5000;
+    cfg.roi_recovery_ms = 1500;
     cfg.fps_div_max = 1;
     cfg.fps_recovery_ms = 1000;
     cfg.ldpc_ratio_high = 0; /* = tx/main.c: off, the air reads its uplink */
@@ -485,7 +496,7 @@ static void apply_override(const char *kv)
     D(pi_slew_up); D(pi_severe_k); D(pi_mild_trim); D(margin); D(ramp_step); D(severe_backoff);
     D(ldpc_ratio_high); D(ldpc_severe_ratio); I(retx_severe_events); I(pi_retx_severe_events); D(pi_recover_per_s);
     I(max_kbps); I(min_kbps); I(roi_max_kbps); I(unstable_window_ms); I(ramp_settle_ms);
-    I(fps_div_max); I(fps_recovery_ms);
+    I(fps_div_max); I(fps_recovery_ms); I(roi_recovery_ms);
     else if (!strcmp(key, "wb_floor"))
         wb_floor = (int)v;
     else if (!strcmp(key, "enc_floor"))
@@ -551,6 +562,11 @@ int main(int argc, char **argv)
            n_delays ? 100.0 * n_late50 / n_delays : 0, n_delays ? 100.0 * n_late100 / n_delays : 0,
            n_set ? sum_set / n_set : 0, n_set_good ? sum_set_good / n_set_good : 0,
            n_set ? sum_sent / (n_set / 1000.0) / 1e6 : 0);
+    if (cfg.roi_max_kbps)
+        printf("%-6s focus on %.1f%% of the time (set <3000 %.1f%%, 3000-6000 %.1f%%, >=6000 %.1f%%), %u switches\n",
+               argv[2], n_set ? 100.0 * (n_focus_ms[0] + n_focus_ms[1] + n_focus_ms[2]) / n_set : 0,
+               n_set ? 100.0 * n_focus_ms[0] / n_set : 0, n_set ? 100.0 * n_focus_ms[1] / n_set : 0,
+               n_set ? 100.0 * n_focus_ms[2] / n_set : 0, n_focus_switch);
     if (cfg.fps_div_max > 1)
         printf("%-6s frame rate 1/2 %.1f%% 1/4 %.1f%% of the time, %u switches\n", argv[2],
                n_set ? 100.0 * n_div_ms[2] / n_set : 0, n_set ? 100.0 * n_div_ms[4] / n_set : 0, n_fps_switch);
